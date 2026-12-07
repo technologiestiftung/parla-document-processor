@@ -1,13 +1,14 @@
-name: Process documents (repository_dispatch)
+name: Process documents (schedule)
 
 on:
-  repository_dispatch:
-    types: [parla_process_documents]
+  schedule:
+    - cron: "30 3 * * *"
+      timezone: "Europe/Berlin"
 
 jobs:
   process_documents:
-    name: parla-process-documents-${{ github.event.client_payload.environment }}
-    environment: ${{ github.event.client_payload.environment }}
+    name: parla-process-documents-production
+    environment: production
     runs-on: ubuntu-latest
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -40,3 +41,15 @@ jobs:
         run: npx tsx ./src/run_import.ts
       - name: process documents
         run: export PROCESSING_DIR=$(pwd)/processing_data && npx tsx ./src/run_process.ts
+
+  keep_schedule_enabled:
+    # Github disables scheduled workflows in public repositories after 60 days without repository activity
+    runs-on: ubuntu-latest
+    name: Keep this scheduled workflow enabled
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable workflow
+        run: gh api --method PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/process_documents_schedule.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -106,6 +106,10 @@ MAX_DOCUMENTS_TO_IMPORT_PER_DOCUMENT_TYPE=
 - Run `npx tsx ./src/run_import.ts` to register the documents
 - Run `npx tsx ./src/run_process.ts` to process all unprocessed documents
 
+## Run on a schedule
+
+The GitHub workflow [process_documents_schedule.yml](.github/workflows/process_documents_schedule.yml) registers and processes new documents for the `production` environment every night at 03:30 (Europe/Berlin). Use [process_documents_workflow_dispatch.yml](.github/workflows/process_documents_workflow_dispatch.yml) to start a run manually for `production` or `staging`.
+
 ## Periodically regenerate indices
 
 The indices on the `processed_document_chunks` and `processed_document_summaries` tables need be regenerated upon arrival of new data.
