@@ -25,6 +25,35 @@ const MAGIC_TEXT_TOO_SHORT_LENGTH = 32;
 // Renders an A4 page (595 x 842 pt) at roughly 2048 x 2897 px
 const MAGIC_OCR_SCALE = 3.44;
 
+// Names like "h19-2400.F-v" contain dots, so only known non-PDF extensions are rejected
+const UNSUPPORTED_FILE_EXTENSION = /\.(xlsx?|docx?|pptx?|odt|ods|csv|zip)$/i;
+
+const PDFJS_VERBOSITY_ERRORS = 0;
+
+const globalWithPdfjsWorker = globalThis as typeof globalThis & {
+	pdfjsWorker?: unknown;
+};
+
+// pdf2md (pdfjs-dist 4) and pdf-to-img (pdfjs-dist 6) share globalThis.pdfjsWorker, which fails with
+// a version mismatch. pdf-to-img must load its own worker, pdf.js caches it after the first load.
+async function renderPageForOcr(pdfPagePath: string): Promise<Buffer> {
+	const pdf2mdWorker = globalWithPdfjsWorker.pdfjsWorker;
+	delete globalWithPdfjsWorker.pdfjsWorker;
+	try {
+		const pdfDocument = await pdfToImages(pdfPagePath, {
+			scale: MAGIC_OCR_SCALE,
+			docInitParams: { verbosity: PDFJS_VERBOSITY_ERRORS },
+		});
+		try {
+			return await pdfDocument.getPage(1);
+		} finally {
+			await pdfDocument.destroy();
+		}
+	} finally {
+		globalWithPdfjsWorker.pdfjsWorker = pdf2mdWorker;
+	}
+}
+
 export class ExtractError extends Error {
 	document: RegisteredDocument;
 	error: string;
@@ -40,6 +69,14 @@ export class DocumentExtractor {
 		extractRequest: ExtractRequest,
 		settings: Settings,
 	): Promise<ExtractionResult> {
+		const sourceUrl = extractRequest.document.source_url;
+		if (UNSUPPORTED_FILE_EXTENSION.test(sourceUrl)) {
+			throw new ExtractError(
+				extractRequest.document,
+				`Could not extract ${sourceUrl}, only PDF files are supported.`,
+			);
+		}
+
 		// Attention: order is important because "@opendocsg/pdf2md" sets a global "document" variable
 		// which clashes with the createWorker() function because it then thinks it is inside a browser
 		const worker = await createWorker("deu");
@@ -133,20 +170,17 @@ export class DocumentExtractor {
 				let ocrText = "";
 
 				// @ts-ignore
-				mdText = await pdf2md(new Uint8Array(pdfBuffer), null);
+				mdText = await pdf2md(
+					{
+						data: new Uint8Array(pdfBuffer),
+						verbosity: PDFJS_VERBOSITY_ERRORS,
+					},
+					null,
+				);
 
 				// Fallback in case pdf2md fails to extract any text: Convert to Image, use OCR to extract text
 				if (mdText.length < MAGIC_TEXT_TOO_SHORT_LENGTH) {
-					const pdfDocument = await pdfToImages(
-						`${pagesFolder}/${pdfPageFile}`,
-						{ scale: MAGIC_OCR_SCALE },
-					);
-					let image: Buffer;
-					try {
-						image = await pdfDocument.getPage(1);
-					} finally {
-						await pdfDocument.destroy();
-					}
+					const image = await renderPageForOcr(`${pagesFolder}/${pdfPageFile}`);
 					const pdfImagePage = pdfPageFile.replace(".pdf", ".png");
 					fs.writeFileSync(pdfImagePage, image);
 					const extractionResult = await worker.recognize(pdfImagePage);
